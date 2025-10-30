@@ -1,0 +1,73 @@
+version: '3.8'
+
+services:
+  # Nginx 反向代理
+  nginx:
+    image: nginx:alpine
+    container_name: tiktok-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf
+      - ../frontend/dist:/usr/share/nginx/html
+      - ./ssl:/etc/nginx/ssl
+    depends_on:
+      - backend
+    restart: always
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: tiktok-redis-prod
+    volumes:
+      - redis_data:/data
+    restart: always
+    command: redis-server --appendonly yes
+
+  # FastAPI 后端
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: tiktok-backend-prod
+    env_file:
+      - ../.env
+    depends_on:
+      - redis
+    restart: always
+    command: gunicorn app.main:app --workers 4 --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+
+  # Celery Worker
+  celery_worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: tiktok-celery-worker-prod
+    env_file:
+      - ../.env
+    depends_on:
+      - redis
+    restart: always
+    command: celery -A app.core.celery_app worker --loglevel=info --concurrency=4
+
+  # Celery Beat
+  celery_beat:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: tiktok-celery-beat-prod
+    env_file:
+      - ../.env
+    depends_on:
+      - redis
+    restart: always
+    command: celery -A app.core.celery_app beat --loglevel=info
+
+volumes:
+  redis_data:
+
+networks:
+  default:
+    name: tiktok-prod-network
+
